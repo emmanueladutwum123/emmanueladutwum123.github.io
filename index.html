@@ -487,8 +487,8 @@ header{background:color-mix(in srgb,var(--bg) 70%,transparent)}
         <p>I like problems where correctness is subtle and performance is measurable: a consensus log that has to survive a crash between two fsyncs, a feed handler that must recover a gap without inventing trades, a pass that must not fold away the baseline it is measured against. My math background (two Pi Mu Epsilon solutions, GRE Math Subject 910/990) shows up as a habit of stating what a system guarantees, and then testing that guarantee.</p>
         <p>I was awarded a <b>$25,000 research grant</b> for a cybersecurity cluster at Bletchley Park, Royal Holloway, Bloomberg and the Bank of England.</p>
         <div class="toolbox">
-          <div class="tb"><h4>languages</h4><div><span class="tag">C++20</span><span class="tag">Go</span><span class="tag">Python</span><span class="tag">TypeScript</span><span class="tag">SQL</span><span class="tag">OCaml</span><span class="tag">MLIR / TableGen</span></div></div>
-          <div class="tb"><h4>systems</h4><div><span class="tag">Raft</span><span class="tag">WAL &amp; fsync</span><span class="tag">lock-free / seqlock</span><span class="tag">UDP multicast</span><span class="tag">mmap</span><span class="tag">columnar storage</span><span class="tag">vectorized exec</span></div></div>
+          <div class="tb"><h4>languages</h4><div><span class="tag">C++20</span><span class="tag">Go</span><span class="tag">Java</span><span class="tag">Python</span><span class="tag">TypeScript</span><span class="tag">SQL</span><span class="tag">OCaml</span><span class="tag">MLIR / TableGen</span></div></div>
+          <div class="tb"><h4>systems</h4><div><span class="tag">Raft</span><span class="tag">WAL &amp; fsync</span><span class="tag">lock-free / seqlock</span><span class="tag">UDP multicast</span><span class="tag">mmap</span><span class="tag">columnar storage</span><span class="tag">vectorized exec</span><span class="tag">PostgreSQL locking</span></div></div>
           <div class="tb"><h4>ML &amp; data</h4><div><span class="tag">PyTorch</span><span class="tag">ONNX Runtime</span><span class="tag">DuckDB</span><span class="tag">Polars</span><span class="tag">scikit-learn</span><span class="tag">Claude &amp; Gemini APIs</span></div></div>
           <div class="tb"><h4>tooling</h4><div><span class="tag">CMake</span><span class="tag">ASan / UBSan / TSan</span><span class="tag">GitHub Actions</span><span class="tag">Docker</span><span class="tag">Prometheus</span><span class="tag">AWS · GCP</span></div></div>
         </div>
@@ -643,6 +643,19 @@ const SYSTEMS = [
     links: [['Repository','trtbench'], ['First T4 run (rejected)','trtbench#first-t4-run-rejected']]
   },
   {
+    name: 'daybook', lang: 'Java 21 · PostgreSQL', area: 'Fintech backend',
+    what: 'A double-entry ledger service. Every rule it keeps is enforced twice: in Java before anything is written, and in PostgreSQL so it also holds for a client writing raw SQL.',
+    metrics: [['60,000','concurrent transfers, 0 failures, every balance exact'],['1,931.7/s','transfers at 16 clients, p50 7.68 ms'],['526.5/s','ceiling when every transfer shares one account']],
+    points: [
+      '<b>Double entry at commit.</b> A deferred constraint trigger checks that lines sum to zero; composite <code>(id, currency)</code> foreign keys make mixed currencies impossible; the journal is append-only by grants and triggers, for the owner too.',
+      '<b>Row locks in one fixed order</b>, set by <code>ORDER BY</code> in SQL. Java\'s <code>UUID.compareTo</code> compares signed halves while PostgreSQL compares bytes, so sorting in Java would order locks differently from the database.',
+      '<b>Idempotency keys</b> stored with a SHA-256 fingerprint in the same transaction as the transfer: a replay returns the original, a different body is a 409, and 16 threads racing one key post exactly once.'
+    ],
+    notes: 'Tests kill the database session mid-transaction with <code>pg_terminate_backend</code> and check that nothing was half-written. A 5,000-operation random run is compared against an independent in-memory model. Errors are RFC 7807 bodies, amounts are 64-bit minor units with checked overflow, and coverage is <b>94.7%</b> of lines with no threshold to game.',
+    honest: 'Spring Boot handles HTTP and wiring; the ledger rules, locking and idempotency are my code and SQL. Optimistic locking was argued against but never built or measured. Benchmarks ran on a laptop with no core isolation, PostgreSQL in a VM on the same machine. No auth, no FX.',
+    links: [['Repository','daybook'], ['Concurrency design','daybook#concurrency'], ['Benchmarks','daybook#benchmarks']]
+  },
+  {
     name: 'skewdesk', lang: 'C++20', area: 'Options market making',
     what: 'An equity-index options market-making engine. It fits an arbitrage-free vol surface, risks a book against it, and skews quotes away from carried risk.',
     metrics: [['98.8 → 63.4%','edge retained as toxic flow rises'],['1.3e-3','vol error recovering skew'],['2.3–2.5%','unexplained P&L residual']],
@@ -691,6 +704,7 @@ const LAT = [
   ['Raft consensus round trip', 'quorumkv', 5000, 'Leader to followers and back across a 3-node cluster.'],
   ['Stale read', 'quorumkv', 95000, 'Served from local state without a quorum check.'],
   ['Linearizable read', 'quorumkv', 188000, 'Must be confirmed as current before answering, so it costs about 2× the stale read.'],
+  ['Ledger transfer p50, 1 client', 'daybook', 2.31e6, 'HTTP request to committed transfer: key claim, row locks, inserts, balance updates. PostgreSQL ran in a VM on the same laptop.'],
   ['One fsync', 'quorumkv', 2.7e6, 'Why batching entries per sync matters: 371 → 79k entries/s.'],
   ['ResNet-18 inference p50', 'cv-resnet-pipeline', 4.03e6, 'Batch 1, ONNX Runtime from C++17.'],
   ['Replicated write, end to end', 'quorumkv', 15.7e6, 'Includes two leader fsyncs. The second one is the open M9 finding.']
@@ -698,6 +712,9 @@ const LAT = [
 
 /* ---------------- engineering log ---------------- */
 const BUGS = [
+  ['daybook', 'The invariant alarm had never rung',
+   '/health/invariants re-derives every balance from the journal, and every test showed it passing. Coverage showed the branch that reports a mismatch had never run, so nothing proved the check could fail. A new test corrupts a balance directly as the table owner and requires a 503 naming that account.',
+   'test the alarm, not just the quiet'],
   ['trtbench', 'My own harness rejected 31 of its 54 timings',
    'Locked at 1005 MHz, the T4\'s 70 W power cap still pulled heavy FP32 workloads down to 570–765 MHz, and the drift audit refused 23 timings. The other rejections were INT8 engines that broke BERT (cosine 0.66 vs FP32) and GPT-2. I published the run as a null result instead of rerunning until it looked good.',
    'lock at 495 MHz; SmoothQuant + partial INT8'],
